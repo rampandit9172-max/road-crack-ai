@@ -1,0 +1,106 @@
+
+from fastapi import FastAPI, UploadFile, File
+from fastapi.responses import JSONResponse
+import cv2
+import numpy as np
+from skimage.morphology import skeletonize
+import base64
+
+app = FastAPI(title="Road Crack AI Tracker")
+
+@app.get("/")
+def home():
+    return {
+        "server": "ROAD CRACK AI",
+        "status": "ONLINE",
+        "tracker": "GREEN CONTOUR + SKELETON"
+    }
+
+@app.post("/detect")
+async def detect(file: UploadFile = File(...)):
+
+    data = await file.read()
+
+    if len(data) > 5 * 1024 * 1024:
+        return JSONResponse(
+            {"error": "Image too large"},
+            status_code=413
+        )
+
+    image = cv2.imdecode(
+        np.frombuffer(data, np.uint8),
+        cv2.IMREAD_COLOR
+    )
+
+    if image is None:
+        return JSONResponse(
+            {"error": "Invalid image"},
+            status_code=400
+        )
+
+    gray = cv2.cvtColor(
+        image, cv2.COLOR_BGR2GRAY
+    )
+
+    blur = cv2.GaussianBlur(
+        gray, (5, 5), 0
+    )
+
+    mask = cv2.adaptiveThreshold(
+        blur,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV,
+        21,
+        7
+    )
+
+    contours, _ = cv2.findContours(
+        mask,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE
+    )
+
+    output = image.copy()
+
+    valid_contours = [
+        c for c in contours
+        if cv2.contourArea(c) > 15
+    ]
+
+    cv2.drawContours(
+        output,
+        valid_contours,
+        -1,
+        (0, 255, 0),
+        2
+    )
+
+    skeleton = skeletonize(mask > 0)
+
+    output[skeleton] = (0, 255, 0)
+
+    detected = len(valid_contours) > 0
+
+    success, encoded = cv2.imencode(
+        ".jpg", output
+    )
+
+    if not success:
+        return {"error": "Image encoding failed"}
+
+    image_base64 = base64.b64encode(
+        encoded.tobytes()
+    ).decode("utf-8")
+
+    return {
+        "detected": detected,
+        "contours": len(valid_contours),
+        "tracker": "GREEN CONTOUR + SKELETON",
+        "image": image_base64,
+        "message": (
+            "CRACK DETECTED"
+            if detected else "NO CRACK DETECTED"
+        ),
+        "method": "IMAGE_PROCESSING_PROTOTYPE"
+    }
